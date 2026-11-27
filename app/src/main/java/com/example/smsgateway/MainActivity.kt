@@ -3,6 +3,9 @@ package com.example.smsgateway
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -13,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.webkit.WebView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -144,6 +148,18 @@ class MainActivity : Activity() {
         else iv.setImageResource(R.drawable.ic_logo)
     }
 
+    fun showTest() {
+        val l = col()
+        l.setPadding(dp(8), dp(24), dp(8), dp(8))
+        add(l, btn("< Back", CARD) { showDash() }, 0)
+        val wv = WebView(this)
+        wv.settings.javaScriptEnabled = true
+        wv.setBackgroundColor(BG)
+        wv.loadUrl((p.getString("url", "") ?: "") + "/pay?amt=1&note=Test")
+        l.addView(wv, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(l)
+    }
+
     fun showDash() {
         val root = col()
         val sv = ScrollView(this)
@@ -183,8 +199,57 @@ class MainActivity : Activity() {
 
         val (vTotal, vAmt) = statRow("TOTAL ORDERS", "TOTAL PAYMENTS")
         val (vPaid, vPend) = statRow("SUCCESS", "PENDING")
+        val (vSms, vKey) = statRow("SMS RECEIVED", "API KEY")
 
         var load: () -> Unit = {}
+
+        add(root, btn("TEST GATEWAY (Rs 1)", GOLD) { showTest() }, 16)
+
+        // API key card
+        val kc = LinearLayout(this)
+        kc.orientation = LinearLayout.VERTICAL
+        kc.background = box(CARD)
+        kc.setPadding(dp(16), dp(14), dp(16), dp(14))
+        kc.addView(tv("API KEY", 12f, Color.GRAY))
+        val keyTv = tv("-", 13f, Color.WHITE)
+        keyTv.setTextIsSelectable(true)
+        kc.addView(keyTv)
+        val kr = LinearLayout(this)
+        kr.addView(btn("Generate", GREEN) {
+            api("POST", "/owner/key/new", "{}") { _, j ->
+                Toast.makeText(this, if (j.has("key")) "Nayi key ban gayi" else j.optString("error"), Toast.LENGTH_SHORT).show()
+                load()
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        kr.addView(btn("Copy", CARD) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("key", keyTv.text.toString()))
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        kr.addView(btn("Revoke", RED) {
+            AlertDialog.Builder(this).setMessage("Key revoke karni hai? Website ka payment check band ho jayega.")
+                .setPositiveButton("Haan") { _, _ ->
+                    api("POST", "/owner/key/revoke", "{}") { _, _ -> load() }
+                }
+                .setNegativeButton("Nahi", null).show()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        kc.addView(kr)
+        add(root, kc, 14)
+
+        // UPI card
+        val uc = LinearLayout(this)
+        uc.orientation = LinearLayout.VERTICAL
+        uc.background = box(CARD)
+        uc.setPadding(dp(16), dp(14), dp(16), dp(14))
+        uc.addView(tv("UPI ID (QR isi se banega)", 12f, Color.GRAY))
+        val upiEt = edit("name@bank", "")
+        uc.addView(upiEt)
+        uc.addView(btn("Save UPI", GOLD) {
+            api("POST", "/owner/upi", JSONObject().put("upi", upiEt.text.toString().trim()).toString()) { _, j ->
+                Toast.makeText(this, if (j.has("upi")) "UPI save ho gayi" else j.optString("error"), Toast.LENGTH_LONG).show()
+            }
+        })
+        add(root, uc, 14)
 
         val bar = LinearLayout(this)
         bar.addView(btn("Refresh", GOLD) { load() }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -224,6 +289,11 @@ class MainActivity : Activity() {
                     vAmt.text = "Rs " + String.format("%.2f", j.getDouble("amount"))
                     vPaid.text = j.getInt("paid").toString()
                     vPend.text = j.getInt("pending").toString()
+                    vSms.text = j.getInt("sms").toString()
+                    val k = j.optString("key", "")
+                    vKey.text = if (k.isEmpty()) "NONE" else "ACTIVE"
+                    keyTv.text = if (k.isEmpty()) "Koi key nahi. Generate dabao." else k
+                    if (upiEt.text.toString().isEmpty()) upiEt.setText(j.optString("upi", ""))
                     list.removeAllViews()
                     val arr = j.getJSONArray("orders")
                     for (i in 0 until arr.length()) {
