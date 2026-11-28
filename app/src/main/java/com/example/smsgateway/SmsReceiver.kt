@@ -15,28 +15,28 @@ class SmsReceiver : BroadcastReceiver() {
         if (msgs.isNullOrEmpty()) return
         val sender = msgs[0].originatingAddress ?: ""
         val body = msgs.joinToString("") { it.messageBody ?: "" }
-        val p = c.getSharedPreferences("cfg", Context.MODE_PRIVATE)
-        val url = p.getString("url", "") ?: ""
-        val tok = p.getString("tok", "") ?: ""
-        if (url.isEmpty()) return
+        if (Config.ONLY_SENDER.isNotEmpty() &&
+            !sender.uppercase().contains(Config.ONLY_SENDER.uppercase())) return
         val pending = goAsync()
         Thread {
             try {
-                val conn = URL("$url/device/sms").openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.doOutput = true
-                conn.connectTimeout = 20000
-                conn.readTimeout = 20000
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("X-Device-Token", tok)
-                val json = JSONObject()
-                    .put("sender", sender)
-                    .put("body", body)
-                    .toString()
-                conn.outputStream.use { it.write(json.toByteArray()) }
-                conn.responseCode
-                conn.disconnect()
-            } catch (e: Exception) {
+                val json = JSONObject().put("sender", sender).put("body", body).toString()
+                for (attempt in 1..2) {
+                    try {
+                        val conn = URL(Config.SERVER_URL + "/device/sms").openConnection() as HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.doOutput = true
+                        conn.connectTimeout = 25000
+                        conn.readTimeout = 25000
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.setRequestProperty("X-Device-Token", Config.DEVICE_TOKEN)
+                        conn.outputStream.use { it.write(json.toByteArray()) }
+                        val code = conn.responseCode
+                        conn.disconnect()
+                        if (code == 200) break
+                    } catch (e: Exception) {
+                    }
+                }
             } finally {
                 pending.finish()
             }
